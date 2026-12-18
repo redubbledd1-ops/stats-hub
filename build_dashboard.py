@@ -67,8 +67,11 @@ def build_projects(items, configured=None):
             key = next((k for k in (_norm(it["id"]), _norm(bare), _norm(it["label"])) if k in projects), None)
             if key:
                 projects[key]["parts"].append({
+                    # "requests" is the Cloudflare metric that actually populates on
+                    # Free/Pro plans; the dedicated "pageviews" field is Enterprise-only
+                    # and always reads 0 otherwise.
                     "label": "Site-views", "source": "cloudflare", "id": it["id"],
-                    "metric": "pageviews", "flow": True})
+                    "metric": "requests", "flow": True})
         elif it["source"] == "manual":
             m = re.match(r"^(.*?)\s*\((.+)\)\s*$", it["label"])
             name, label = (m.group(1), m.group(2)) if m else (it["label"], "Handmatig")
@@ -89,7 +92,11 @@ def load_data(db_path):
             "SELECT source,item,metric,date,value FROM metrics ORDER BY date").fetchall()
     except sqlite3.OperationalError:  # database exists but nothing collected yet
         labels, rows = {}, []
-    items = {}
+    # An item is registered (in `items`) as soon as collect.py sees it, even when
+    # the source returned no metric rows yet (e.g. a Cloudflare zone with no traffic
+    # in the window). Seed from `labels` first so those still show up, with no data.
+    items = {key: {"source": key[0], "id": key[1], "label": label, "metrics": {}}
+             for key, label in labels.items()}
     for source, item, metric, date, value in rows:
         key = (source, item)
         entry = items.setdefault(key, {
