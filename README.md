@@ -12,6 +12,7 @@ Only the Python 3 standard library is used. No pip packages, no database server.
 | GitHub | Release downloads (cumulative), views, clones, stars per repo | GitHub REST API, automatic |
 | Firefox (AMO) | Average daily users, weekly downloads, rating | Public AMO API, automatic |
 | Chrome Web Store | Public user count | Store page, automatic |
+| Websites | Page views and unique visitors per day | Cloudflare analytics API, automatic |
 | Anything else | Google Play, App Store, ... | `manual.py add ...` (by hand) |
 
 Notes:
@@ -70,6 +71,30 @@ If the names do not match, list the projects yourself in `config.json`. When a
   }
 ]
 ```
+
+## Websites (Cloudflare)
+
+Page views and unique visitors per day come from Cloudflare's analytics, so the sites
+themselves need no changes. The domains must be on Cloudflare and proxied (orange
+cloud), otherwise Cloudflare has no numbers for them.
+
+Create an API token (Cloudflare > My Profile > API Tokens > Create Token > Custom
+token) with `Zone > Analytics > Read` and `Zone > Zone > Read`, then add it to
+`config.json`:
+
+```json
+"cloudflare": {
+  "api_token": "<token>",
+  "sites": ["example.com", "example.org"],
+  "days": 30
+}
+```
+
+The last `days` days are fetched on every run, so gaps fill themselves. Counts include
+bots, and "visitors" are unique IP addresses per day, added up over the period. A site
+whose name matches a project (`knotz.io` or `redubbledd` for the repo `redubbledd`)
+shows its page views as a column in the **Per project** table; page views are never
+part of the total. Every site is listed in the **Websites** section.
 
 ## Files
 

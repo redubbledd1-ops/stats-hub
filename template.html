@@ -346,16 +346,19 @@ function projectRows(from, to) {
       return { ...pt, series: it ? M(it, pt.metric) : [] };
     }).filter(pt => pt.series.length);
     const byLabel = {}, byMetric = {};
-    for (const pt of parts) {
+    const views = parts.filter(pt => pt.flow).reduce((a, pt) => a + sumIn(pt.series, from, to), 0);
+    const hasViews = parts.some(pt => pt.flow);
+    for (const pt of parts.filter(pt => !pt.flow)) {
       const v = atOrBefore(pt.series, to);
       if (v != null) { byLabel[pt.label] = (byLabel[pt.label] || 0) + v; byMetric[pt.metric] = (byMetric[pt.metric] || 0) + v; }
     }
     const total = Object.values(byLabel).reduce((a, v) => a + v, 0);
-    const ds = parts.map(pt => deltaIn(pt.series, from, to)).filter(Boolean);
+    const stock = parts.filter(pt => !pt.flow);
+    const ds = stock.map(pt => deltaIn(pt.series, from, to)).filter(Boolean);
     const delta = ds.length ? { value: ds.reduce((a, d) => a + d.value, 0), noBaseline: ds.every(d => d.noBaseline) } : null;
-    const dates = [...new Set(parts.flatMap(pt => pt.series.map(x => x[0])))].sort();
-    const trend = dates.map(d => [d, parts.reduce((a, pt) => a + (atOrBefore(pt.series, d) || 0), 0)]);
-    return { name: p.name, byLabel, byMetric, total, delta, trend, hasData: Object.keys(byLabel).length > 0 };
+    const dates = [...new Set(stock.flatMap(pt => pt.series.map(x => x[0])))].sort();
+    const trend = dates.map(d => [d, stock.reduce((a, pt) => a + (atOrBefore(pt.series, d) || 0), 0)]);
+    return { name: p.name, byLabel, byMetric, total, delta, trend, views, hasViews, hasData: Object.keys(byLabel).length > 0 };
   }).filter(r => r.hasData);
   rows.sort((a, b) => b.total - a.total || a.name.localeCompare(b.name));
   return rows;
@@ -406,6 +409,10 @@ function renderTiles(from, to, el) {
   tiles.append(tile('Views', fmt(gh.reduce((a, i) => a + sumIn(M(i, 'views'), from, to), 0)), 'GitHub, in deze periode'));
   tiles.append(tile('Clones', fmt(gh.reduce((a, i) => a + sumIn(M(i, 'clones'), from, to), 0)), 'GitHub, in deze periode'));
 
+  const cf = by('cloudflare');
+  if (cf.length) {
+    tiles.append(tile('Site-views', fmt(cf.reduce((a, i) => a + sumIn(M(i, 'pageviews'), from, to), 0)), 'alle websites, in deze periode'));
+  }
   for (const [src, title, sub] of [['firefox', 'Firefox-gebruikers', 'gem. per dag'], ['chrome', 'Chrome-gebruikers', 'winkelpagina']]) {
     const list = by(src);
     if (!list.length) continue;
@@ -436,21 +443,38 @@ function renderProjectsTable(from, to, card) {
     const ia = LABEL_ORDER.indexOf(a), ib = LABEL_ORDER.indexOf(b);
     return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib) || a.localeCompare(b);
   });
+  const showViews = rows.some(r => r.hasViews);
   const trs = rows.map(r => {
     const total = td(fmt(r.total), true);
     total.style.fontWeight = '600';
     const noDelta = !r.delta || r.delta.noBaseline;
     return h('tr', {}, [
       td(r.name),
-      ...labels.map(l => td(r.byLabel[l] == null ? '–' : fmt(r.byLabel[l]), true, !r.byLabel[l])),
       total,
+      ...labels.map(l => td(r.byLabel[l] == null ? '–' : fmt(r.byLabel[l]), true, !r.byLabel[l])),
+      ...(showViews ? [td(r.hasViews ? fmt(r.views) : '–', true, !r.views)] : []),
       td(noDelta ? '–' : signed(r.delta.value), true, noDelta || !r.delta.value),
       td(sparkline(within(r.trend, from, to)), false),
     ]);
   });
   card.append(h('h2', { text: 'Per project' }),
-    h('div', { class: 'muted', text: 'GitHub telt downloads van Releases, Firefox en Chrome tellen gebruikers, Android en iOS installaties. Het totaal is een indicatie, geen exact aantal mensen.' }),
-    table([['Project'], ...labels.map(l => [l, 1]), ['Totaal', 1], ['Nieuw', 1], ['Verloop']], trs));
+    h('div', { class: 'muted', text: 'GitHub telt downloads van Releases, Firefox en Chrome tellen gebruikers. Het totaal is een indicatie, geen exact aantal mensen. Site-views (paginaweergaven in de gekozen periode) zitten niet in het totaal.' }),
+    table([['Project'], ['Totaal', 1], ...labels.map(l => [l, 1]), ...(showViews ? [['Site-views', 1]] : []), ['Nieuw', 1], ['Verloop']], trs));
+}
+
+function renderWebsitesTable(from, to, card) {
+  const sites = by('cloudflare');
+  const trs = sites.map(i => {
+    const pv = sumIn(M(i, 'pageviews'), from, to), vis = sumIn(M(i, 'visitors'), from, to);
+    return h('tr', {}, [
+      td(h('a', { href: 'https://' + i.id, text: i.label, rel: 'noopener' })),
+      td(fmt(pv), true, !pv), td(fmt(vis), true, !vis),
+      td(sparkline(within(M(i, 'pageviews'), from, to), 'var(--s3)'), false),
+    ]);
+  });
+  card.append(h('h2', { text: 'Websites' }),
+    h('div', { class: 'muted', text: 'Volgens Cloudflare, in de gekozen periode. Bezoekers zijn unieke IP-adressen per dag, opgeteld; bots kunnen meetellen.' }),
+    table([['Website'], ['Paginaweergaven', 1], ['Bezoekers', 1], ['Verloop']], trs));
 }
 
 function renderGithubTable(from, to, card) {
@@ -522,6 +546,14 @@ function renderCharts(from, to, el) {
                { name: 'Clones', color: COLORS[1], points: trafficDaily('clones') }],
       empty: 'Geen traffic-data (het token heeft push-toegang nodig).' });
   }
+  const cfs = by('cloudflare');
+  if (cfs.length) {
+    const w = chartCard('Site-views per dag', 'Paginaweergaven per website, volgens Cloudflare');
+    grid.append(w.card);
+    drawChart(w.host, { ...base, type: 'line', ariaLabel: 'Lijndiagram: paginaweergaven per website per dag',
+      series: cfs.slice(0, 8).map((i, k) => ({ name: i.label, color: COLORS[k], points: M(i, 'pageviews') })),
+      empty: 'Nog geen bezoekersdata.' });
+  }
   const ext = [...by('firefox').map(i => [i, 'Firefox']), ...by('chrome').map(i => [i, 'Chrome'])];
   if (ext.length) {
     const f = chartCard('Gebruikers van extensies', 'Firefox: gemiddeld actieve gebruikers per dag. Chrome: gebruikers volgens de winkelpagina');
@@ -547,6 +579,7 @@ function render() {
   if (projectRows(from, to).length) { const c = h('div', { class: 'card wide' }); renderProjectsTable(from, to, c); tables.append(c); }
   if (by('github').length) { const c = h('div', { class: 'card' }); renderGithubTable(from, to, c); tables.append(c); }
   if (by('firefox').length || by('chrome').length) { const c = h('div', { class: 'card' }); renderExtensionsTable(from, to, c); tables.append(c); }
+  if (by('cloudflare').length) { const c = h('div', { class: 'card' }); renderWebsitesTable(from, to, c); tables.append(c); }
 }
 
 function init() {

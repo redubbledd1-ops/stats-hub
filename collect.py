@@ -309,6 +309,87 @@ def collect_chrome(cfg, store, today):
     return ok, fail
 
 
+# ---------------------------------------------------------------- Cloudflare (website visits)
+
+CF_API = "https://api.cloudflare.com/client/v4"
+CF_QUERY = """query($zone: String!, $since: Date!, $until: Date!) {
+  viewer { zones(filter: {zoneTag: $zone}) {
+    httpRequests1dGroups(limit: 400, filter: {date_geq: $since, date_leq: $until}, orderBy: [date_ASC]) {
+      dimensions { date }
+      sum { requests pageViews }
+      uniq { uniques }
+    }
+  } }
+}"""
+
+
+def cf_request(token, path, payload=None, retries=3):
+    """Call the Cloudflare API (GET, or POST when a payload is given) and return parsed JSON."""
+    data = json.dumps(payload).encode("utf-8") if payload is not None else None
+    headers = {"Authorization": "Bearer " + token, "Content-Type": "application/json", "User-Agent": UA}
+    for attempt in range(retries):
+        req = urllib.request.Request(CF_API + path, data=data, headers=headers,
+                                     method="POST" if data is not None else "GET")
+        try:
+            with urllib.request.urlopen(req, timeout=30) as resp:
+                return json.loads(resp.read().decode("utf-8"))
+        except urllib.error.HTTPError as e:
+            body = e.read().decode("utf-8", "replace")[:300]
+            if e.code in (429, 500, 502, 503, 504) and attempt < retries - 1:
+                time.sleep(2 ** (attempt + 1))
+                continue
+            raise RuntimeError(f"Cloudflare HTTP {e.code}: {body}")
+        except (urllib.error.URLError, TimeoutError):
+            if attempt < retries - 1:
+                time.sleep(2 ** (attempt + 1))
+                continue
+            raise
+
+
+def collect_cloudflare(cfg, store, today):
+    """Daily page views and unique visitors per website, from Cloudflare's own analytics.
+
+    Needs an API token with Zone > Analytics > Read and Zone > Zone > Read. The last
+    `days` days are fetched on every run, so gaps fill themselves.
+    """
+    token = cfg.get("api_token")
+    if not token:
+        raise ValueError("cloudflare.api_token is missing in config.json")
+    days = max(1, min(int(cfg.get("days", 30)), 365))
+    since = (dt.date.fromisoformat(today) - dt.timedelta(days=days - 1)).isoformat()
+    ok = fail = 0
+    for entry in cfg.get("sites", []):
+        site = entry if isinstance(entry, dict) else {"domain": entry}
+        domain = site["domain"]
+        try:
+            zone = site.get("zone_id")
+            if not zone:
+                res = cf_request(token, "/zones?name=" + urllib.parse.quote(domain))
+                found = res.get("result") or []
+                if not found:
+                    raise ValueError("domain not found in this Cloudflare account (or the token lacks Zone > Zone > Read)")
+                zone = found[0]["id"]
+            res = cf_request(token, "/graphql", {
+                "query": CF_QUERY, "variables": {"zone": zone, "since": since, "until": today}})
+            if res.get("errors"):
+                raise RuntimeError("; ".join(str(e.get("message", e)) for e in res["errors"])[:300])
+            zones = ((res.get("data") or {}).get("viewer") or {}).get("zones") or []
+            groups = zones[0].get("httpRequests1dGroups", []) if zones else []
+            store.item("cloudflare", domain, site.get("name") or domain)
+            for g in groups:
+                day = g["dimensions"]["date"]
+                store.put(day, "cloudflare", domain, "pageviews", g["sum"]["pageViews"])
+                store.put(day, "cloudflare", domain, "requests", g["sum"]["requests"])
+                store.put(day, "cloudflare", domain, "visitors", g["uniq"]["uniques"])
+            ok += 1
+            log(f"Cloudflare: {domain}: {len(groups)} days, {sum(g['sum']['pageViews'] for g in groups)} page views")
+        except Exception as e:
+            fail += 1
+            log(f"Cloudflare: {domain} failed: {e}")
+    store.commit()
+    return ok, fail
+
+
 # ---------------------------------------------------------------- main
 
 def load_config(path):
@@ -334,7 +415,8 @@ def main(argv=None):
     store = Store(cfg["db_path"])
     total_ok = total_fail = 0
     try:
-        for name, fn in (("github", collect_github), ("firefox", collect_firefox), ("chrome", collect_chrome)):
+        for name, fn in (("github", collect_github), ("firefox", collect_firefox), ("chrome", collect_chrome),
+                         ("cloudflare", collect_cloudflare)):
             section = cfg.get(name)
             if not section:
                 continue

@@ -59,6 +59,16 @@ def build_projects(items, configured=None):
             proj["parts"].append({
                 "label": it["source"].capitalize(), "source": it["source"],
                 "id": it["id"], "metric": "users"})
+        elif it["source"] == "cloudflare":
+            # A website joins the project of the same name ("knotz.io" -> repo knotz.io,
+            # "redubbledd.com" -> repo redubbledd). Sites without a project only show up
+            # in the Websites section. Visits are not part of the total.
+            bare = it["id"].rsplit(".", 1)[0]
+            key = next((k for k in (_norm(it["id"]), _norm(bare), _norm(it["label"])) if k in projects), None)
+            if key:
+                projects[key]["parts"].append({
+                    "label": "Site-views", "source": "cloudflare", "id": it["id"],
+                    "metric": "pageviews", "flow": True})
         elif it["source"] == "manual":
             m = re.match(r"^(.*?)\s*\((.+)\)\s*$", it["label"])
             name, label = (m.group(1), m.group(2)) if m else (it["label"], "Handmatig")

@@ -16,5 +16,10 @@
     "extensions": [
       { "id": "hlohbdllkhaihdodmghnhamllchllamj", "name": "Fullscreen Fill" }
     ]
+  },
+  "cloudflare": {
+    "api_token": "PASTE_YOUR_CLOUDFLARE_TOKEN_HERE",
+    "sites": ["example.com"],
+    "days": 30
   }
 }
