@@ -1,0 +1,20 @@
+{
+  "title": "Stats Hub",
+  "db_path": "data/stats.db",
+  "output_path": "/var/www/stats-hub/index.html",
+  "github": {
+    "token": "PASTE_YOUR_GITHUB_TOKEN_HERE",
+    "repos": "auto",
+    "exclude": [],
+    "include_forks": false,
+    "include_private": true
+  },
+  "firefox": {
+    "addons": ["fullscreen-fill"]
+  },
+  "chrome": {
+    "extensions": [
+      { "id": "hlohbdllkhaihdodmghnhamllchllamj", "name": "Fullscreen Fill" }
+    ]
+  }
+}
