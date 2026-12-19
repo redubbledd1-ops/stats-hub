@@ -19,10 +19,10 @@ apt-get install -y -qq python3 nginx cron curl
 echo "==> Copying files to $APP_DIR"
 mkdir -p "$APP_DIR/data" "$WEB_DIR"
 if [ "$SRC_DIR" != "$APP_DIR" ]; then
-  cp "$SRC_DIR"/collect.py "$SRC_DIR"/build_dashboard.py "$SRC_DIR"/manual.py \
+  cp "$SRC_DIR"/collect.py "$SRC_DIR"/build_dashboard.py "$SRC_DIR"/manual.py "$SRC_DIR"/refresh_server.py \
      "$SRC_DIR"/template.html "$SRC_DIR"/config.json.example "$SRC_DIR"/README.md "$APP_DIR"/
 fi
-chmod +x "$APP_DIR"/collect.py "$APP_DIR"/manual.py
+chmod +x "$APP_DIR"/collect.py "$APP_DIR"/manual.py "$APP_DIR"/refresh_server.py
 
 if [ ! -f "$APP_DIR/config.json" ]; then
   cp "$APP_DIR/config.json.example" "$APP_DIR/config.json"
@@ -37,6 +37,10 @@ server {
     listen [::]:80 default_server;
     root $WEB_DIR;
     index index.html;
+    location = /refresh {
+        proxy_pass http://127.0.0.1:8098/refresh;
+        proxy_read_timeout 50s;
+    }
     location / {
         try_files \$uri \$uri/ =404;
         add_header Cache-Control "no-cache";
@@ -48,6 +52,24 @@ rm -f /etc/nginx/sites-enabled/default
 nginx -t
 systemctl enable --now nginx
 systemctl reload nginx
+
+echo "==> refresh service (lets the dashboard trigger a measurement on page load)"
+cat > /etc/systemd/system/stats-hub-refresh.service <<EOF
+[Unit]
+Description=Stats Hub refresh trigger
+After=network.target
+
+[Service]
+ExecStart=/usr/bin/python3 $APP_DIR/refresh_server.py
+Restart=always
+RestartSec=2
+User=root
+
+[Install]
+WantedBy=multi-user.target
+EOF
+systemctl daemon-reload
+systemctl enable --now stats-hub-refresh
 
 echo "==> Daily cron job (06:15 local time)"
 cat > /etc/cron.d/stats-hub <<EOF

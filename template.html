@@ -411,7 +411,7 @@ function renderTiles(from, to, el) {
 
   const cf = by('cloudflare');
   if (cf.length) {
-    tiles.append(tile('Site-views', fmt(cf.reduce((a, i) => a + sumIn(M(i, 'requests'), from, to), 0)), 'alle websites, in deze periode'));
+    tiles.append(tile('Site-views', fmt(cf.reduce((a, i) => a + sumIn(M(i, 'pageviews'), from, to), 0)), 'alle websites, in deze periode'));
   }
   for (const [src, title, sub] of [['firefox', 'Firefox-gebruikers', 'gem. per dag'], ['chrome', 'Chrome-gebruikers', 'winkelpagina']]) {
     const list = by(src);
@@ -465,23 +465,15 @@ function renderProjectsTable(from, to, card) {
 function renderWebsitesTable(from, to, card) {
   const sites = by('cloudflare');
   const trs = sites.map(i => {
-    // No metric keys at all means Cloudflare never returned a single day of data
-    // for this zone (e.g. no traffic reached the edge), not just zero in-period.
-    if (!Object.keys(i.metrics).length) {
-      return h('tr', {}, [
-        td(h('a', { href: 'https://' + i.id, text: i.label, rel: 'noopener' })),
-        h('td', { class: 'muted', colspan: '3', text: 'nog geen data van Cloudflare' }),
-      ]);
-    }
-    const pv = sumIn(M(i, 'requests'), from, to), vis = sumIn(M(i, 'visitors'), from, to);
+    const pv = sumIn(M(i, 'pageviews'), from, to), vis = sumIn(M(i, 'visitors'), from, to);
     return h('tr', {}, [
       td(h('a', { href: 'https://' + i.id, text: i.label, rel: 'noopener' })),
       td(fmt(pv), true, !pv), td(fmt(vis), true, !vis),
-      td(sparkline(within(M(i, 'requests'), from, to), 'var(--s3)'), false),
+      td(sparkline(within(M(i, 'pageviews'), from, to), 'var(--s3)'), false),
     ]);
   });
   card.append(h('h2', { text: 'Websites' }),
-    h('div', { class: 'muted', text: 'Verkeer volgens Cloudflare, in de gekozen periode (requests als benadering van paginaweergaven; de losse pageviews-metric werkt alleen op Enterprise-plannen). Bezoekers zijn unieke IP-adressen per dag, opgeteld; bots kunnen meetellen.' }),
+    h('div', { class: 'muted', text: 'Volgens Cloudflare, in de gekozen periode. Bezoekers zijn unieke IP-adressen per dag, opgeteld; bots kunnen meetellen.' }),
     table([['Website'], ['Paginaweergaven', 1], ['Bezoekers', 1], ['Verloop']], trs));
 }
 
@@ -559,7 +551,7 @@ function renderCharts(from, to, el) {
     const w = chartCard('Site-views per dag', 'Paginaweergaven per website, volgens Cloudflare');
     grid.append(w.card);
     drawChart(w.host, { ...base, type: 'line', ariaLabel: 'Lijndiagram: paginaweergaven per website per dag',
-      series: cfs.slice(0, 8).map((i, k) => ({ name: i.label, color: COLORS[k], points: M(i, 'requests') })),
+      series: cfs.slice(0, 8).map((i, k) => ({ name: i.label, color: COLORS[k], points: M(i, 'pageviews') })),
       empty: 'Nog geen bezoekersdata.' });
   }
   const ext = [...by('firefox').map(i => [i, 'Firefox']), ...by('chrome').map(i => [i, 'Chrome'])];
@@ -612,6 +604,28 @@ function init() {
   });
 }
 init();
+
+// Trigger a fresh measurement on page load, so "today" doesn't sit at 0 all
+// day waiting for the next cron run. A small local service (refresh_server.py)
+// debounces this: it skips the request if a run started in the last 5
+// minutes, and otherwise starts one and waits for it, so this fetch resolves
+// only once there is something new to show. If this page isn't wired up to
+// that service, /refresh simply 404s and nothing happens.
+(async () => {
+  try {
+    const res = await fetch('refresh', { method: 'POST' });
+    if (res.status === 202) {
+      const body = await res.json().catch(() => ({}));
+      // Give a still-running measurement a little extra time to land, then
+      // reload once so the new numbers actually show up without a manual
+      // refresh.
+      setTimeout(() => location.reload(), body.finished ? 300 : 6000);
+    }
+  } catch (e) {
+    // offline, service not installed, or blocked -- the page still works,
+    // it just won't refresh itself.
+  }
+})();
 </script>
 </body>
 </html>
